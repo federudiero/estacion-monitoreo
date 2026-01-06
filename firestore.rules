@@ -1,0 +1,74 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() { return request.auth != null; }
+
+    function userDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function role() {
+      return isSignedIn() ? userDoc().data.role : null;
+    }
+
+    function stationId() {
+      return isSignedIn() ? userDoc().data.stationId : null;
+    }
+
+    function isAdmin() { return role() == "admin"; }
+    function isStation() { return role() == "estacion"; }
+
+    match /users/{uid} {
+      allow read: if isSignedIn() && (isAdmin() || request.auth.uid == uid);
+      allow write: if isAdmin();
+    }
+
+    match /stations/{stationIdDoc} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin();
+    }
+
+    match /trucks/{truckId} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin();
+    }
+
+    match /orders/{orderId} {
+      allow read: if isSignedIn() && (
+        isAdmin() ||
+        (isStation() && resource.data.stationId == stationId())
+      );
+
+      // Admin puede crear/editar todo.
+      // Estación solo puede escribir campos de descarga/cierre.
+      allow create: if isAdmin();
+      allow update: if isAdmin() || (isStation()
+        && resource.data.stationId == stationId()
+        && request.resource.data.diff(resource.data).changedKeys().hasOnly([
+          "litrosRecibidos",
+          "diffLitros",
+          "closedAt",
+          "status",
+          "auditLocked",
+          "descarga",
+          "updatedAt"
+        ])
+      );
+      allow delete: if isAdmin();
+
+      match /events/{eventId} {
+        allow read: if isSignedIn() && (
+          isAdmin() ||
+          (isStation() && get(/databases/$(database)/documents/orders/$(orderId)).data.stationId == stationId())
+        );
+        allow write: if isAdmin(); // eventos los escribe backend/admin
+      }
+    }
+
+    match /alerts/{alertId} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin();
+    }
+  }
+}
